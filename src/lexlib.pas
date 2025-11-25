@@ -48,7 +48,8 @@ interface
   instead to files, or want to use different file types. *)
 
 uses
-  SysUtils;
+  SysUtils,
+  mormot.core.base;
 
 const
   max_chars = 2048;
@@ -73,8 +74,8 @@ type
       input and output, but you may change these assignments to fit your
       target application (use the Turbo Pascal standard routines assign,
       reset, and rewrite for this purpose). *)
-    yyline: AnsiString; // current input line
-    yystext: AnsiString;
+//    yyline: AnsiString; // current input line
+//    yystext: AnsiString;
     yylineno, yycolno: integer; // current input position
 
     (* Some state information is maintained to keep track with calls to yymore,
@@ -93,7 +94,7 @@ type
       has already been considered
       - yysleng: copy of the original length(yytext) used to restore state information
       when reject is used *)
-    yytext: AnsiString; // matched text (should be considered r/o)
+    yytext: TSynTempAdder; // matched text (should be considered r/o)
     yysstate, yylstate: integer;
     yystack: array [1 .. max_matches] of integer;
     yymatches: integer;
@@ -154,16 +155,16 @@ type
     // declares a match for rule number n
     procedure yymatch(n: integer);
     // append the next match to the current one
-    procedure yymore;
+//    procedure yymore;
     // starts next match; initializes state information of the lexical analyzer
     procedure yynew;
     // The default yywrap routine supplied here closes input and output files
     // and returns true (causing yylex to terminate).
     function yywrap: boolean; virtual;
     // reject the current match and execute the next one
-    procedure reject;
+//    procedure reject;
     // echoes the current match to the output stream
-    procedure echo;
+//    procedure echo;
     // puts the lexical analyzer in the given start state; state=0 denotes
     // the default start state, other values are user-defined
     procedure start(state: integer);
@@ -173,8 +174,12 @@ type
     procedure returnc(c: AnsiChar);
   public
     constructor Create;
-
+    destructor Destroy; override;
     function Parse: integer; virtual; abstract;
+    property yylineno_: integer read yylineno;
+    property yycolno_: integer read yycolno;
+
+
   end;
 
 implementation
@@ -184,31 +189,40 @@ implementation
 constructor TCustomLexer.Create;
 begin
   inherited Create;
+
+  yytext.Init;
   yylineno := 0;
   yyclear;
 end;
 
-procedure TCustomLexer.echo;
-var
-  i: integer;
+destructor TCustomLexer.Destroy;
 begin
-  for i := 1 to length(yytext) do
-    put_char(yytext[i])
+  yytext.Store.Done;
+
+  inherited Destroy;
 end;
+
+//procedure TCustomLexer.echo;
+//var
+//  i: integer;
+//begin
+//  for i := 1 to length(yytext) do
+//    put_char(yytext[i])
+//end;
 
 (* reject does not actually cause the input to be rescanned; instead,
   internal state information is used to find the next match. Hence
   you should not try to modify the input stream or the yytext variable
   when rejecting a match. *)
-procedure TCustomLexer.reject;
-var
-  i: integer;
-begin
-  yyreject := True;
-  for i := length(yytext) + 1 to yysleng do
-    yytext := yytext + get_char;
-  Dec(yymatches);
-end;
+//procedure TCustomLexer.reject;
+//var
+//  i: integer;
+//begin
+//  yyreject := True;
+//  for i := length(yytext) + 1 to yysleng do
+//    yytext := yytext + get_char;
+//  Dec(yymatches);
+//end;
 
 procedure TCustomLexer.return(n: integer);
 begin
@@ -232,8 +246,10 @@ begin
   yysstate := 0;
   yylstate := 1;
   yylastchar := #0;
-  yytext := '';
-  yystext := '';
+  yytext.Store.Done;
+  yytext.Init;
+
+//  yystext := '';
 end;
 
 function TCustomLexer.yydefault: boolean;
@@ -263,12 +279,12 @@ begin
     Dec(yymatches);
   if yymatches > 0 then
   begin
-    yysleng := length(yytext);
+    yysleng := yytext.Size;
     n := yystack[yymatches];
     yyless(yypos[n]);
     yypos[n] := 0;
-    if length(yytext) > 0 then
-      yylastchar := yytext[length(yytext)]
+    if yytext.Size > 0 then
+      yylastchar := PAnsiChar(yytext.Buffer)[yytext.Size-1]
     else
       yylastchar := #0;
     Result := True;
@@ -285,16 +301,16 @@ procedure TCustomLexer.yyless(n: integer);
 var
   i: integer;
 begin
-  for i := length(yytext) downto n + 1 do
-    unget_char(yytext[i]);
-  setlength(yytext, n);
+  for i := yytext.Size-1 downto n do
+    unget_char(PAnsiChar(yytext.Buffer)[i]);
+  yytext.Store.added := n;
 end;
 
 procedure TCustomLexer.yymark(n: integer);
 begin
   if n > max_rules then
     raise ELexerException.Create('too many rules');
-  yypos[n] := length(yytext);
+  yypos[n] := yytext.Size;
 end;
 
 procedure TCustomLexer.yymatch(n: integer);
@@ -305,10 +321,10 @@ begin
   yystack[yymatches] := n;
 end;
 
-procedure TCustomLexer.yymore;
-begin
-  yystext := yytext;
-end;
+//procedure TCustomLexer.yymore;
+//begin
+//  yystext := yytext;
+//end;
 
 procedure TCustomLexer.yynew;
 begin
@@ -318,8 +334,10 @@ begin
     else
       yylstate := 0;
   yystate := yysstate + yylstate;
-  yytext := yystext;
-  yystext := '';
+  yytext.Store.Done;
+  yytext.Init;
+
+//  yystext := '';
   yymatches := 0;
   yydone := False;
 end;
@@ -327,7 +345,7 @@ end;
 procedure TCustomLexer.yyscan;
 begin
   yyactchar := get_char;
-  yytext := yytext + yyactchar;
+  PAnsiChar(yytext.Add(1))^ := yyactchar;
 end;
 
 (* yywrap:
